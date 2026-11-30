@@ -8838,6 +8838,7 @@ function disciplinaryEntryRowHtml(entry, opts){
     +'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">'
       +'<div class="small-muted" style="font-size:12px;">Logged by '+escapeHtml(entry.creator?.name||'Unknown')+(entry.witness?.name?' · witnessed by '+escapeHtml(entry.witness.name):'')+'</div>'
       +'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+        +'<button class="btn btn-light btn-sm" data-disc-print="'+entry.id+'" title="Print or save as PDF">🖨 PDF</button>'
         +'<button class="btn btn-light btn-sm" data-disc-edit="'+entry.id+'">Edit</button>'
         +(manuallyRemoved
           ? '<button class="btn btn-light btn-sm" data-disc-restore="'+entry.id+'">Restore to count</button>'
@@ -8856,6 +8857,12 @@ function disciplinaryEntryRowHtml(entry, opts){
 // afterward (re-fetch the staff's history, or the whole dashboard).
 function wireDisciplinaryRowActions(entries, onChanged){
   const byId = Object.fromEntries((entries||[]).map(e=>[e.id, e]));
+  document.querySelectorAll('[data-disc-print]').forEach(el=>el.addEventListener('click', ()=>{
+    const entry = byId[el.dataset.discPrint];
+    if(!entry) return;
+    const { css, body } = buildDisciplinaryRecordHTMLFromEntry(entry);
+    openDisciplinaryPrintWindow(entry.staff?.name || getStaffById(entry.staff_id)?.name, css, body);
+  }));
   document.querySelectorAll('[data-disc-edit]').forEach(el=>el.addEventListener('click', ()=>{
     const entry = byId[el.dataset.discEdit];
     if(!entry) return;
@@ -14705,19 +14712,23 @@ function renderOrgDiagramModal(m){
   </div>`;
 }
 
-// Standalone printable version of a disciplinary write-up, generated once
-// its acknowledgment step has resolved (m.resolution set) — same
-// window.open()+window.print() pattern as buildOrgDiagramHTML() below, so
-// a supervisor can print or save it as a PDF to hand or send to the
-// employee, per "send a copy" from the original request.
+// Standalone printable version of a disciplinary write-up — used both right
+// after its acknowledgment step resolves (m.resolution set, m.creatorName/
+// m.signedAt omitted so they default to "right now, me") and for re-printing
+// an existing entry later from its row (buildDisciplinaryRecordHTMLFromEntry
+// below passes the entry's own logger and original signing time). Same
+// window.open()+window.print() pattern as buildOrgDiagramHTML() below, so a
+// supervisor can print or save it as a PDF to hand or send to the employee.
 function buildDisciplinaryRecordHTML(m){
   const staff = getStaffById(m.staffId);
   const area = staff ? getAreaById(state.assignments[staff.id]) : null;
-  const witness = m.witnessSupervisorId ? getSupervisorById(m.witnessSupervisorId) : null;
-  const creatorName = authState.account?.name || 'Supervisor';
+  const witnessName = m.witnessName !== undefined ? m.witnessName : (m.witnessSupervisorId ? getSupervisorById(m.witnessSupervisorId)?.name : null);
+  const creatorName = m.creatorName || authState.account?.name || 'Supervisor';
   const stepMeta = DISCIPLINARY_STEP_META[m.disciplinaryStep];
   const now = new Date();
   const timeLabel = now.toLocaleString('en-US', { month:'long', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit' });
+  const signedAt = m.signedAt ? new Date(m.signedAt) : now;
+  const signedLabel = signedAt.toLocaleString('en-US', { month:'long', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit' });
   const ackLine = m.resolution==='ack'
     ? `<strong>Status:</strong> Acknowledged in person — the employee reviewed this record and confirmed receipt on the supervisor's device.`
     : m.resolution==='decline'
@@ -14725,10 +14736,10 @@ function buildDisciplinaryRecordHTML(m){
     : `<strong>Status:</strong> Left unacknowledged — no response was given by the employee at the time. The write-up stands as issued.`;
   const signatureBlock = m.resolution==='ack'
     ? `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;">
-        <div><div style="border-bottom:1px solid #1a1a1a;padding-bottom:4px;margin-bottom:4px;font-size:15px;font-style:italic;">${escapeHtml(staff?.name||'')}</div><div style="font-size:11px;color:#636366;">Employee — acknowledged ${escapeHtml(timeLabel)}</div></div>
-        <div><div style="border-bottom:1px solid #1a1a1a;padding-bottom:4px;margin-bottom:4px;font-size:15px;font-style:italic;">${escapeHtml(creatorName)}</div><div style="font-size:11px;color:#636366;">Supervisor${witness?' / witness':''} — ${escapeHtml(timeLabel)}</div></div>
+        <div><div style="border-bottom:1px solid #1a1a1a;padding-bottom:4px;margin-bottom:4px;font-size:15px;font-style:italic;">${escapeHtml(staff?.name||'')}</div><div style="font-size:11px;color:#636366;">Employee — acknowledged ${escapeHtml(signedLabel)}</div></div>
+        <div><div style="border-bottom:1px solid #1a1a1a;padding-bottom:4px;margin-bottom:4px;font-size:15px;font-style:italic;">${escapeHtml(creatorName)}</div><div style="font-size:11px;color:#636366;">Supervisor${witnessName?' / witness':''} — ${escapeHtml(signedLabel)}</div></div>
       </div>`
-    : `<div><div style="border-bottom:1px solid #1a1a1a;padding-bottom:4px;margin-bottom:4px;font-size:15px;font-style:italic;">${escapeHtml(creatorName)}${witness?' · witnessed by '+escapeHtml(witness.name):''}</div><div style="font-size:11px;color:#636366;">Supervisor — ${escapeHtml(timeLabel)}</div></div>`;
+    : `<div><div style="border-bottom:1px solid #1a1a1a;padding-bottom:4px;margin-bottom:4px;font-size:15px;font-style:italic;">${escapeHtml(creatorName)}${witnessName?' · witnessed by '+escapeHtml(witnessName):''}</div><div style="font-size:11px;color:#636366;">Supervisor — ${escapeHtml(signedLabel)}</div></div>`;
 
   const css = `
     body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:48px 56px;color:#1a1a1a;}
@@ -14765,6 +14776,39 @@ function buildDisciplinaryRecordHTML(m){
     <div style="font-size:10.5px;color:#AEAEB2;border-top:1px solid #e5e5e5;padding-top:12px;margin-top:30px;">This record was generated electronically by Schedule CGI and reflects an in-person acknowledgment captured on a supervisor device. Retain per company record-retention policy.</div>
   `;
   return { css, body };
+}
+
+// Adapts a saved disciplinary_actions row (snake_case, as fetched by
+// fetchDisciplinaryHistory/fetchAllDisciplinaryActions and rendered by
+// disciplinaryEntryRowHtml) into buildDisciplinaryRecordHTML()'s shape, so
+// the same "Print / PDF" record can be regenerated for any existing entry —
+// not just right after logging it — from either the per-staff Disciplinary
+// tab or the company-wide report.
+function buildDisciplinaryRecordHTMLFromEntry(entry){
+  const resolutionByAckStatus = { acknowledged:'ack', declined:'decline', unacknowledged:'skip' };
+  return buildDisciplinaryRecordHTML({
+    staffId: entry.staff_id,
+    disciplinaryStep: entry.step,
+    category: entry.category,
+    incidentDate: entry.incident_date,
+    description: entry.description,
+    correctiveAction: entry.corrective_action,
+    witnessName: entry.witness?.name || null,
+    resolution: resolutionByAckStatus[entry.ack_status] || 'skip',
+    creatorName: entry.creator?.name || 'Unknown',
+    signedAt: entry.acknowledged_at || entry.created_at,
+  });
+}
+
+// Shared window.open()+write()+print() for every printable record this
+// feature produces (a fresh write-up right after acknowledgment, or an
+// existing entry reprinted from its row) — one place to fix the popup-
+// blocked fallback and the <title>/doctype wrapper.
+function openDisciplinaryPrintWindow(staffName, css, body){
+  const html = '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Disciplinary record — '+escapeHtml(staffName||'')+'</title><style>'+css+'</style></head><body>'+body+'</body></html>';
+  const win = window.open('','_blank','width=900,height=1000');
+  if(win){ win.document.write(html); win.document.close(); win.onload=()=>{ win.focus(); win.print(); }; }
+  else showToast('Please allow pop-ups to print the record','rust');
 }
 
 // Standalone printable version of the org diagram — a card per supervisor,
@@ -21372,10 +21416,7 @@ function attachHandlers(){
     if(m.step==='done'){
       on('disc-print-btn', ()=>{
         const { css, body } = buildDisciplinaryRecordHTML(m);
-        const html = '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Disciplinary record — '+escapeHtml(getStaffById(m.staffId)?.name||'')+'</title><style>'+css+'</style></head><body>'+body+'</body></html>';
-        const win = window.open('','_blank','width=900,height=1000');
-        if(win){ win.document.write(html); win.document.close(); win.onload=()=>{ win.focus(); win.print(); }; }
-        else showToast('Please allow pop-ups to print the record','rust');
+        openDisciplinaryPrintWindow(getStaffById(m.staffId)?.name, css, body);
       });
     }
   }
