@@ -8745,33 +8745,14 @@ function staffUnderSupervisor(supervisorId){
   return state.staff.filter(s=>s.supervisorId===supervisorId);
 }
 
-// Walks UP from a staff member's direct supervisor through
-// supervisors.reportsToId, same traversal as wouldCreateSupervisorCycle()
-// above but in the opposite direction — used to decide whether a given
-// supervisor is anywhere in this staff member's chain of command, which
-// is the disciplinary tracker's visibility rule (mirrors
-// staff_in_supervisor_chain() in 0061_disciplinary_actions.sql; this
-// client-side copy only decides whether to show the tab at all, the RLS
-// function is the actual access boundary).
-function isSupervisorInStaffChain(staffMember, supervisorId){
-  if(!staffMember?.supervisorId || !supervisorId) return false;
-  const byId = Object.fromEntries(state.supervisors.map(sv=>[sv.id, sv]));
-  let cur = staffMember.supervisorId;
-  const seen = new Set();
-  while(cur){
-    if(cur===supervisorId) return true;
-    if(seen.has(cur)) return false;
-    seen.add(cur);
-    cur = byId[cur]?.reportsToId || null;
-  }
-  return false;
-}
-
 function canViewDisciplinary(staffMember){
   const acct = authState.account;
   if(!acct || !staffMember) return false;
   if(acct.role==='admin') return true;
-  if(acct.role==='supervisor' && acct.linked_supervisor_id) return isSupervisorInStaffChain(staffMember, acct.linked_supervisor_id);
+  // Open to any supervisor account, not just the staff member's own chain
+  // of command — supervisors regularly cover or act on incidents for staff
+  // outside their direct team (see migration 0063), and RLS mirrors this.
+  if(acct.role==='supervisor' && acct.linked_supervisor_id) return true;
   return false;
 }
 
