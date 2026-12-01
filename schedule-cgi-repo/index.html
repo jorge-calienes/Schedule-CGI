@@ -9103,7 +9103,7 @@ const TR_HOW = ['Email','Teams / chat','Text message','In person','Phone call'];
 // overwrites this with the saved row the first time the screen opens;
 // these starting values just match that row's own defaults so the screen
 // behaves sensibly for the brief window before that fetch resolves.
-let TR_RULES = {lateGrace:2, earlyGrace:5, lunchMin:60, lunchPaid:15, breakMin:15, standTol:15, overTol:60, fallbackTargetMin:8*60, tol:5};
+let TR_RULES = {lateGrace:2, earlyGrace:5, flexStart:7*60, flexEnd:8*60, lunchMin:60, lunchPaid:30, breakMin:15, standTol:15, overTol:60, fallbackTargetMin:8*60, tol:5};
 // How long a punch pair has to be to count as lunch rather than a break —
 // the midpoint between the configured break and lunch lengths, so this
 // tracks the Rules panel instead of assuming the 15/60 defaults forever.
@@ -9115,7 +9115,8 @@ async function loadTimeReviewSettingsOnce(){
     const row = await window.RC.fetchTimeReviewSettings();
     if(row){
       TR_RULES = {lateGrace:row.late_grace, earlyGrace:row.early_grace, lunchMin:row.lunch_min, lunchPaid:row.lunch_paid,
-        breakMin:row.break_min, standTol:row.stand_tol, overTol:row.over_tol, fallbackTargetMin:row.fallback_target_min, tol:row.tol};
+        breakMin:row.break_min, standTol:row.stand_tol, overTol:row.over_tol, fallbackTargetMin:row.fallback_target_min, tol:row.tol,
+        flexStart:row.flex_start!=null?row.flex_start:420, flexEnd:row.flex_end!=null?row.flex_end:480};
     }
     _trSettingsLoaded = true;
   }catch(e){ console.warn('Could not load Weekly Time Review settings, using defaults:', e&&e.message); }
@@ -9156,24 +9157,28 @@ function trConfirmedSummary(dec, accounts){
 // questions instead of nine unrelated number boxes, and `help` spells out
 // in plain language what moving each one actually changes.
 const TR_RULE_FIELDS = [
+  {key:'flexStart', label:'Flex window opens', type:'time', group:'Start & end of shift',
+    help:'Earliest clock-in that counts as on time under Flex Time (per the Flex Time and Meal Period Policy, 7:00 AM).'},
+  {key:'flexEnd', label:'Flex window closes', type:'time', group:'Start & end of shift',
+    help:'Latest clock-in that still counts as on time — after this, it’s late unless a supervisor pre-approved it (policy default 8:00 AM).'},
   {key:'lateGrace', label:'Late counts after', unit:'min', group:'Start & end of shift',
-    help:'A clock-in this many minutes after the scheduled start still counts as on time.'},
+    help:'A clock-in this many minutes after the flex window closes still counts as on time (punch-clock rounding, not extra flex).'},
   {key:'earlyGrace', label:'Early leave tolerance', unit:'min', group:'Start & end of shift',
-    help:'Clocking out this many minutes before the scheduled end still counts as on time.'},
+    help:'Clocking out this many minutes before a full day is worked still counts as on time. The expected clock-out itself is computed per person per day (their actual start plus 8.5 hours), not a fixed company-wide time.'},
   {key:'lunchMin', label:'Expected lunch length', unit:'min', group:'Lunch & break',
-    help:'How long a normal lunch runs.'},
+    help:'How long a normal lunch runs (policy: 1 hour).'},
   {key:'lunchPaid', label:'Paid minutes in lunch', unit:'min', group:'Lunch & break',
-    help:'Of that lunch, how many minutes count as paid time (the rest comes off worked hours).'},
-  {key:'breakMin', label:'Expected break length', unit:'min', group:'Lunch & break',
-    help:'How long a normal break runs.'},
+    help:'Of that lunch, how many minutes count as paid time — the rest comes off worked hours (policy: 30 of the 60 minutes are paid).'},
+  {key:'breakMin', label:'Stray punch-pair cutoff', unit:'min', group:'Lunch & break',
+    help:'The separate 15-minute break was discontinued under Flex Time — this only helps tell an occasional stray extra punch pair apart from the real lunch pair (whichever is longer is counted as lunch). It’s never deducted from pay either way.'},
   {key:'tol', label:'Over by this much, flag it', unit:'min', group:'Lunch & break',
-    help:'A lunch or break running this many minutes long gets flagged — but only on a day that also ran short.'},
+    help:'A lunch (or a stray extra punch pair) running this many minutes long gets flagged — but only on a day that also ran short.'},
   {key:'standTol', label:'Under schedule, flag it', unit:'min', group:'Flagging thresholds',
-    help:'Running this many minutes under the scheduled hours shows up as "keep an eye on".'},
+    help:'Running this many minutes under the daily paid-hours target shows up as "keep an eye on".'},
   {key:'overTol', label:'Over schedule, flag it', unit:'min', group:'Flagging thresholds',
-    help:'Running this many minutes over the scheduled hours shows up as "check overtime approval".'},
-  {key:'fallbackTargetMin', label:'Fallback target', unit:'min/day', group:'Flagging thresholds',
-    help:'Expected daily minutes used for anyone with no shift time on their profile.'},
+    help:'Running this many minutes over the daily paid-hours target shows up as "check overtime approval".'},
+  {key:'fallbackTargetMin', label:'Paid hours per day', unit:'min/day', group:'Flagging thresholds',
+    help:'The flat daily paid-hours target under Flex Time — everyone works toward this regardless of what time they started (policy: 8 hours).'},
 ];
 const TR_RULE_GROUPS = [...new Set(TR_RULE_FIELDS.map(f=>f.group))];
 
@@ -9276,12 +9281,17 @@ function trWeekStart(day){
 }
 
 // Turns one person's raw punches for one day into the 6 named slots (start,
-// break out/in, lunch out/in, end), reconciling the real-world messiness of
-// a physical time clock: mis-presses within 2 min of another punch, a
-// Start/End of Shift pressed instead of End of Break while mid-break, and
-// the exactly-4-or-6-punch shortcuts the device's two break-start labels
-// collapse into ("Start of Break - In"/"- Out" both just mean "a break
-// started"; only duration tells break from lunch apart).
+// break out/in, lunch out/in, end — "break" is vestigial since the separate
+// 15-minute break was discontinued under Flex Time, but a day that still has
+// one gets reconciled rather than ignored), handling the real-world
+// messiness of a physical time clock: mis-presses within 2 min of another
+// punch, a Start/End of Shift pressed instead of End of Break while mid-
+// lunch, and the exactly-4-or-6-punch shortcuts the device's two break-
+// start labels collapse into ("Start of Break - In"/"- Out" both just mean
+// "a break started"; the device has no separate lunch button at all, so
+// the normal 4-punch day's middle pair is always counted as lunch, and only
+// a 6-punch day's extra pair needs duration to tell lunch from the other
+// one apart).
 function trAnalyzeDay(dayPunches){
   let P = dayPunches.map(p=>({k:TR_KIND[p.desc]||'UNK', t:p.t, desc:p.desc})).sort((a,b)=>a.t-b.t);
   const rawAll = P.map(p=>trFmtClock(p.t)+'  '+p.desc);
@@ -9292,19 +9302,28 @@ function trAnalyzeDay(dayPunches){
   if(P.length===6||P.length===4){
     const T=P.map(p=>p.t), iss=[]; noise.forEach(p=>iss.push('Ignored '+p.desc+' at '+trFmtClock(p.t)+' (pressed within 2 min of another punch, looks like a mis-press)'));
     let slots;
-    if(P.length===6){
+    if(P.length===4){
+      // The normal Flex Time day: start, lunch out, lunch in, end. The
+      // separate 15-minute break is discontinued, so there's no more
+      // break-vs-lunch ambiguity here — the device still labels both lunch
+      // punches "Start/End of Break" (it has no separate lunch button),
+      // but the middle pair is always counted as lunch now.
+      const [s,l1,l2,e]=T;
+      slots=[s,null,null,l1,l2,e];
+      const exp=['SOS','SOB','EOB','EOS'];
+      if(P.some((p,i)=>p.k!==exp[i])) iss.push('Punch names did not match their order ('+P.map(p=>p.desc).join(', ')+'). Counted by order: start, lunch out, lunch in, end');
+    } else {
+      // 6 punches — an extra pair beyond start/lunch/end. Likely an old
+      // habit from before the 15-minute break was discontinued, or a day
+      // that hasn't moved to Flex Time yet — still counted by duration
+      // (the longer pair is lunch) but flagged either way.
       let [s,b1,b2,l1,l2,e]=T;
       const cutoff6 = trBreakLunchCutoffMin();
-      if(b2-b1>=cutoff6&&l2-l1<cutoff6){ [b1,b2,l1,l2]=[l1,l2,b1,b2]; iss.push('The first pair was longer than the second, so it was counted as lunch and the shorter pair as the break'); }
+      if(b2-b1>=cutoff6&&l2-l1<cutoff6){ [b1,b2,l1,l2]=[l1,l2,b1,b2]; iss.push('The first pair was longer than the second, so it was counted as lunch and the shorter pair as the extra punch'); }
       slots=[s,b1,b2,l1,l2,e];
+      iss.push('6 punches (expected 4 — the 15-minute break was discontinued under Flex Time)');
       const exp=['SOS','SOB','EOB','SOB','EOB','EOS'];
       if(P.some((p,i)=>p.k!==exp[i])) iss.push('Punch names did not match their order ('+P.map(p=>p.desc).join(', ')+'). Counted by order: start, break out, break in, lunch out, lunch in, end');
-    } else {
-      const [s,a,b,e]=T; const isL=b-a>=trBreakLunchCutoffMin();
-      slots=[s,isL?null:a,isL?null:b,isL?a:null,isL?b:null,e];
-      iss.push('4 punches (expected 6)');
-      const exp=['SOS','SOB','EOB','EOS'];
-      if(P.some((p,i)=>p.k!==exp[i])) iss.push('Punch names did not match their order ('+P.map(p=>p.desc).join(', ')+'). Counted by order, and the middle pair by length ('+(isL?'lunch':'break')+')');
     }
     return {slots, n:P.length, issues:iss, raw:rawAll, extraMin:0};
   }
@@ -9330,7 +9349,7 @@ function trAnalyzeDay(dayPunches){
   if(sos.length>1) issues.push(sos.length+' Start of Shift punches ('+sos.map(trFmtClock).join(', ')+')');
   if(eos.length>1) issues.push(eos.length+' End of Shift punches ('+eos.map(trFmtClock).join(', ')+')');
   const slots=[start,brk&&brk[0],brk&&brk[1],lun&&lun[0],lun&&lun[1],end].map(v=>v==null?null:v);
-  if(P.length!==6) issues.push(P.length+' punches (expected 6)');
+  if(P.length!==4) issues.push(P.length+' punches (expected 4 — start, lunch out, lunch in, end)');
   return {slots, n:P.length, issues, raw:rawAll, extraMin};
 }
 
@@ -9345,39 +9364,50 @@ function trDeriveDay(sched, slots, issuesIn, decision, extraMin){
   // upload actually filled in with real data.
   const sl = slots.map((x,i)=>{ if(x!=null) return x; const f=fix[i]!=null?trParseTime(fix[i]):null; return f!=null?f:x; });
   d.sl=sl; d.added=slots.map((x,i)=>x==null&&sl[i]!=null);
-  const missing = TR_SLOTN.filter((n,i)=>sl[i]==null);
+  // Break (slots 1/2) is never expected under Flex Time — the separate
+  // 15-minute break was discontinued, so a day with no break punches isn't
+  // missing anything; only start/lunch-out/lunch-in/end (0,3,4,5) count.
+  const missing = TR_SLOTN.filter((n,i)=>(i===1||i===2) ? false : sl[i]==null);
   d.missing=missing;
-  d.startVar=(sl[0]!=null&&sched)?Math.round(sl[0]-sched.s):null;
-  d.endVar=(sl[5]!=null&&sched)?Math.round(sl[5]-sched.e):null;
+  // Flex Time and Meal Period Policy: there's no more per-person fixed
+  // schedule (sched, from staff.shiftHours) to compare against — anyone
+  // clocking in inside the flex window (flexStart–flexEnd, policy default
+  // 7:00–8:00 AM) is on time, whatever time within it they actually picked.
+  // "Late" only means clocking in after the window closes.
+  d.startVar=(sl[0]!=null)?Math.round(sl[0]-TR_RULES.flexEnd):null;
+  d.late=(d.startVar!=null&&d.startVar>TR_RULES.lateGrace)?d.startVar:0;
   d.brk=(sl[1]!=null&&sl[2]!=null)?Math.round(sl[2]-sl[1]):null;
   d.lun=(sl[3]!=null&&sl[4]!=null)?Math.round(sl[4]-sl[3]):null;
-  d.late=(d.startVar!=null&&d.startVar>TR_RULES.lateGrace)?d.startVar:0;
   d.cut=d.lun!=null?Math.max(0,TR_RULES.lunchMin-d.lun):null;
   d.spanMin=(sl[0]!=null&&sl[5]!=null)?sl[5]-sl[0]:null;
+  // Whatever time someone actually started (anywhere in or out of the flex
+  // window), the expected clock-out is simply that start plus a full paid
+  // day and the unpaid half of lunch — a 7:00 start expects 3:30, an 8:00
+  // start expects 4:30, exactly per the policy's own worked examples.
+  const unpaidLunchTarget = Math.max(0, TR_RULES.lunchMin-TR_RULES.lunchPaid);
+  d.expectedEnd = sl[0]!=null ? sl[0]+TR_RULES.fallbackTargetMin+unpaidLunchTarget : null;
+  d.endVar = (sl[5]!=null&&d.expectedEnd!=null) ? Math.round(sl[5]-d.expectedEnd) : null;
   d.est=false; d.netMin=null;
   if(d.spanMin!=null){
-    let unpaid; if(d.lun!=null) unpaid=Math.max(0,d.lun-TR_RULES.lunchPaid); else { unpaid=Math.max(0,TR_RULES.lunchMin-TR_RULES.lunchPaid); d.est=true; }
-    let bd=0; if(d.brk!=null) bd=d.brk; else { bd=TR_RULES.breakMin; d.est=true; }
-    // Extra break/lunch pairs beyond the one break + one lunch already
-    // deducted above are still time off the floor — without this they'd
-    // count as worked, inflating hours for anyone who took more than one.
-    d.netMin=Math.round(d.spanMin-unpaid-bd-(extraMin||0));
+    let unpaid; if(d.lun!=null) unpaid=Math.max(0,d.lun-TR_RULES.lunchPaid); else { unpaid=unpaidLunchTarget; d.est=true; }
+    // Break is paid time under Flex Time (the separate 15-minute break was
+    // discontinued) — it never comes off the floor. Only the unpaid
+    // portion of lunch does, plus any extra break/lunch pairs beyond the
+    // normal one-of-each (extraMin), which are genuinely off-clock time.
+    d.netMin=Math.round(d.spanMin-unpaid-(extraMin||0));
   }
-  // The shift on file is a raw clock-in/out span (e.g. 7:30–4:00 = 8.5h),
-  // but netMin above already has the unpaid part of lunch subtracted out —
-  // comparing netMin straight against that raw span would show nearly
-  // everyone "under schedule" by about an hour every day. Target needs the
-  // same standard unpaid-lunch chunk taken off so the two are comparable.
-  d.target = sched ? Math.max(0, (sched.e-sched.s) - (TR_RULES.lunchMin-TR_RULES.lunchPaid)) : TR_RULES.fallbackTargetMin;
+  // Flat 8 paid hours/day for everyone under Flex Time — there's no more
+  // per-person schedule span to derive a target from.
+  d.target = TR_RULES.fallbackTargetMin;
   d.vs = d.netMin==null?null:Math.round(d.netMin-d.target);
   let iss=(issuesIn||[]).slice();
   if(missing.length) iss.unshift('Missing: '+missing.join(', '));
-  if(d.brk!=null&&d.brk>TR_RULES.breakMin+TR_RULES.tol&&(d.vs==null||d.vs<-TR_RULES.tol)) iss.push('Break '+d.brk+' min ('+(d.brk-TR_RULES.breakMin)+' over)');
+  if(d.brk!=null&&d.brk>TR_RULES.breakMin+TR_RULES.tol&&(d.vs==null||d.vs<-TR_RULES.tol)) iss.push('Extra punch pair '+d.brk+' min ('+(d.brk-TR_RULES.breakMin)+' over) — the 15-minute break was discontinued under Flex Time');
   if(d.lun!=null&&d.lun>TR_RULES.lunchMin+TR_RULES.tol&&(d.vs==null||d.vs<-TR_RULES.tol)) iss.push('Lunch '+d.lun+' min ('+(d.lun-TR_RULES.lunchMin)+' over)');
-  if(sched&&sl[5]!=null&&sched.e-sl[5]>TR_RULES.earlyGrace&&(d.vs==null||d.vs<-TR_RULES.earlyGrace)) iss.push('Left '+Math.round(sched.e-sl[5])+' min early (scheduled '+trFmtClock(sched.e)+')');
+  if(d.expectedEnd!=null&&sl[5]!=null&&d.expectedEnd-sl[5]>TR_RULES.earlyGrace&&(d.vs==null||d.vs<-TR_RULES.earlyGrace)) iss.push('Left '+Math.round(d.expectedEnd-sl[5])+' min before a full day was worked (expected '+trFmtClock(d.expectedEnd)+', based on the '+trFmtClock(sl[0])+' start)');
   d.issues=iss;
   d.base = missing.length ? 'Incomplete' : (iss.length ? 'Review' : 'OK');
-  d.needV = slots.some(v=>v==null) || (issuesIn||[]).some(x=>/punched as|Shift punches|punches \(expected|no matching/.test(x));
+  d.needV = slots.some((v,i)=>v==null&&i!==1&&i!==2) || (issuesIn||[]).some(x=>/punched as|Shift punches|punches \(expected|no matching/.test(x));
   // A still-pending late-start approval is its own open item even on a day
   // with no other issues — an otherwise-clean "OK" shouldn't bury it.
   const lateStillOpen = d.late>0 && dec.late!=='Yes' && dec.late!=='No';
@@ -9388,7 +9418,7 @@ function trDeriveDay(sched, slots, issuesIn, decision, extraMin){
     else if(d.cut>=d.late) d.lateRes = dec.late==='Yes' ? 'Made up via lunch - approved' : 'Made up via lunch - NEEDS APPROVAL';
     else d.lateRes = dec.late==='Yes' ? 'Late - approved, lunch not shortened enough' : 'LATE - not made up';
   }
-  d.earlyMin = (sched&&d.endVar!=null&&-d.endVar>TR_RULES.earlyGrace&&(d.vs==null||d.vs<-TR_RULES.earlyGrace)) ? -d.endVar : 0;
+  d.earlyMin = (d.endVar!=null&&-d.endVar>TR_RULES.earlyGrace&&(d.vs==null||d.vs<-TR_RULES.earlyGrace)) ? -d.endVar : 0;
   const ver = dec.ver==='Yes';
   d.flagged = d.base!=='OK' || d.late>0;
   d.issueOpen = d.base!=='OK' && !ver;
@@ -9418,7 +9448,7 @@ function trExcusedReason(staffId, day, timeOffByStaff, calloutEvents){
 function trExcusedDay(excused){
   return {
     sl:Array(6).fill(null), added:Array(6).fill(false), missing:[],
-    startVar:null, endVar:null, brk:null, lun:null, late:0, cut:null, spanMin:null,
+    startVar:null, endVar:null, expectedEnd:null, brk:null, lun:null, late:0, cut:null, spanMin:null,
     est:false, netMin:null, target:0, vs:null,
     issues:[excused.label+(excused.note?' — '+excused.note:'')],
     base:'Excused', needV:false, final:excused.label, lateRes:'', earlyMin:0,
@@ -16294,7 +16324,9 @@ function renderWeeklyTimeReviewModal(m){
               ${TR_RULE_FIELDS.filter(f=>f.group===group).map(f=>`
               <label class="wtr-rule-field">
                 <span class="wtr-rule-label">${escapeHtml(f.label)}</span>
-                <span class="wtr-rule-inputrow"><input type="number" min="0" step="1" data-wtr-rule="${f.key}" value="${TR_RULES[f.key]}"/><small>${escapeHtml(f.unit)}</small></span>
+                <span class="wtr-rule-inputrow">${f.type==='time'
+                  ? `<input type="time" data-wtr-rule="${f.key}" data-wtr-rule-type="time" value="${trHhmm(TR_RULES[f.key])}"/>`
+                  : `<input type="number" min="0" step="1" data-wtr-rule="${f.key}" value="${TR_RULES[f.key]}"/><small>${escapeHtml(f.unit||'')}</small>`}</span>
                 <span class="wtr-rule-help">${escapeHtml(f.help)}</span>
               </label>`).join('')}
             </div>
@@ -24318,7 +24350,10 @@ function attachHandlers(){
     on('wtr-save-rules', ()=>{
       const next = {...TR_RULES};
       document.querySelectorAll('[data-wtr-rule]').forEach(el=>{
-        const v = Math.max(0, Math.round(Number(el.value))||0);
+        // Clock-time fields (the flex window) submit as a 24-hour "HH:MM"
+        // string from <input type="time"> — everything else is a plain
+        // minutes-duration number, same as before.
+        const v = el.dataset.wtrRuleType==='time' ? Math.round(trParseTime(el.value)||0) : Math.max(0, Math.round(Number(el.value))||0);
         next[el.dataset.wtrRule] = v;
       });
       TR_RULES = next;
