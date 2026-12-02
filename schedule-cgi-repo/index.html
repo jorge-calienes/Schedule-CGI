@@ -9103,7 +9103,7 @@ const TR_HOW = ['Email','Teams / chat','Text message','In person','Phone call'];
 // overwrites this with the saved row the first time the screen opens;
 // these starting values just match that row's own defaults so the screen
 // behaves sensibly for the brief window before that fetch resolves.
-let TR_RULES = {lateGrace:2, earlyGrace:5, flexStart:7*60, flexEnd:8*60, lunchMin:60, lunchPaid:30, breakMin:15, standTol:15, overTol:60, fallbackTargetMin:8*60, tol:5};
+let TR_RULES = {lateGrace:2, flexStart:7*60, flexEnd:8*60, lunchMin:60, lunchPaid:30, breakMin:15, standTol:15, fallbackTargetMin:8*60};
 // How long a punch pair has to be to count as lunch rather than a break —
 // the midpoint between the configured break and lunch lengths, so this
 // tracks the Rules panel instead of assuming the 15/60 defaults forever.
@@ -9114,8 +9114,8 @@ async function loadTimeReviewSettingsOnce(){
   try{
     const row = await window.RC.fetchTimeReviewSettings();
     if(row){
-      TR_RULES = {lateGrace:row.late_grace, earlyGrace:row.early_grace, lunchMin:row.lunch_min, lunchPaid:row.lunch_paid,
-        breakMin:row.break_min, standTol:row.stand_tol, overTol:row.over_tol, fallbackTargetMin:row.fallback_target_min, tol:row.tol,
+      TR_RULES = {lateGrace:row.late_grace, lunchMin:row.lunch_min, lunchPaid:row.lunch_paid,
+        breakMin:row.break_min, standTol:row.stand_tol, fallbackTargetMin:row.fallback_target_min,
         flexStart:row.flex_start!=null?row.flex_start:420, flexEnd:row.flex_end!=null?row.flex_end:480};
     }
     _trSettingsLoaded = true;
@@ -9163,22 +9163,16 @@ const TR_RULE_FIELDS = [
     help:'Latest clock-in that still counts as on time — after this, it’s late unless a supervisor pre-approved it (policy default 8:00 AM).'},
   {key:'lateGrace', label:'Late counts after', unit:'min', group:'Start & end of shift',
     help:'A clock-in this many minutes after the flex window closes still counts as on time (punch-clock rounding, not extra flex).'},
-  {key:'earlyGrace', label:'Early leave tolerance', unit:'min', group:'Start & end of shift',
-    help:'Clocking out this many minutes before a full day is worked still counts as on time. The expected clock-out itself is computed per person per day (their actual start plus 8.5 hours), not a fixed company-wide time.'},
   {key:'lunchMin', label:'Expected lunch length', unit:'min', group:'Lunch & break',
     help:'How long a normal lunch runs (policy: 1 hour).'},
   {key:'lunchPaid', label:'Paid minutes in lunch', unit:'min', group:'Lunch & break',
     help:'Of that lunch, how many minutes count as paid time — the rest comes off worked hours (policy: 30 of the 60 minutes are paid).'},
   {key:'breakMin', label:'Stray punch-pair cutoff', unit:'min', group:'Lunch & break',
-    help:'The separate 15-minute break was discontinued under Flex Time — this only helps tell an occasional stray extra punch pair apart from the real lunch pair (whichever is longer is counted as lunch). It’s never deducted from pay either way.'},
-  {key:'tol', label:'Over by this much, flag it', unit:'min', group:'Lunch & break',
-    help:'A lunch (or a stray extra punch pair) running this many minutes long gets flagged — but only on a day that also ran short.'},
-  {key:'standTol', label:'Under schedule, flag it', unit:'min', group:'Flagging thresholds',
-    help:'Running this many minutes under the daily paid-hours target shows up as "keep an eye on".'},
-  {key:'overTol', label:'Over schedule, flag it', unit:'min', group:'Flagging thresholds',
-    help:'Running this many minutes over the daily paid-hours target shows up as "check overtime approval".'},
+    help:'The separate 15-minute break is optional and never checked or deducted from pay — this only helps tell an occasional stray extra punch pair apart from the real lunch pair (whichever is longer is counted as lunch).'},
+  {key:'standTol', label:'Flag if under 8 hours by', unit:'min', group:'Flagging thresholds',
+    help:'A day this many minutes short of the daily target gets flagged. Running over is never flagged — only short days and missing start/end/lunch punches are.'},
   {key:'fallbackTargetMin', label:'Paid hours per day', unit:'min/day', group:'Flagging thresholds',
-    help:'The flat daily paid-hours target under Flex Time — everyone works toward this regardless of what time they started (policy: 8 hours).'},
+    help:'The flat daily paid-hours target everyone works toward, regardless of what time they started (policy: 8 hours).'},
 ];
 const TR_RULE_GROUPS = [...new Set(TR_RULE_FIELDS.map(f=>f.group))];
 
@@ -9321,7 +9315,8 @@ function trAnalyzeDay(dayPunches){
       const cutoff6 = trBreakLunchCutoffMin();
       if(b2-b1>=cutoff6&&l2-l1<cutoff6){ [b1,b2,l1,l2]=[l1,l2,b1,b2]; iss.push('The first pair was longer than the second, so it was counted as lunch and the shorter pair as the extra punch'); }
       slots=[s,b1,b2,l1,l2,e];
-      iss.push('6 punches (expected 4 — the 15-minute break was discontinued under Flex Time)');
+      // The optional break punch pair is never flagged — only start, lunch
+      // out/in, and end actually matter.
       const exp=['SOS','SOB','EOB','SOB','EOB','EOS'];
       if(P.some((p,i)=>p.k!==exp[i])) iss.push('Punch names did not match their order ('+P.map(p=>p.desc).join(', ')+'). Counted by order: start, break out, break in, lunch out, lunch in, end');
     }
@@ -9349,7 +9344,6 @@ function trAnalyzeDay(dayPunches){
   if(sos.length>1) issues.push(sos.length+' Start of Shift punches ('+sos.map(trFmtClock).join(', ')+')');
   if(eos.length>1) issues.push(eos.length+' End of Shift punches ('+eos.map(trFmtClock).join(', ')+')');
   const slots=[start,brk&&brk[0],brk&&brk[1],lun&&lun[0],lun&&lun[1],end].map(v=>v==null?null:v);
-  if(P.length!==4) issues.push(P.length+' punches (expected 4 — start, lunch out, lunch in, end)');
   return {slots, n:P.length, issues, raw:rawAll, extraMin};
 }
 
@@ -9402,12 +9396,15 @@ function trDeriveDay(sched, slots, issuesIn, decision, extraMin){
   d.vs = d.netMin==null?null:Math.round(d.netMin-d.target);
   let iss=(issuesIn||[]).slice();
   if(missing.length) iss.unshift('Missing: '+missing.join(', '));
-  if(d.brk!=null&&d.brk>TR_RULES.breakMin+TR_RULES.tol&&(d.vs==null||d.vs<-TR_RULES.tol)) iss.push('Extra punch pair '+d.brk+' min ('+(d.brk-TR_RULES.breakMin)+' over) — the 15-minute break was discontinued under Flex Time');
-  if(d.lun!=null&&d.lun>TR_RULES.lunchMin+TR_RULES.tol&&(d.vs==null||d.vs<-TR_RULES.tol)) iss.push('Lunch '+d.lun+' min ('+(d.lun-TR_RULES.lunchMin)+' over)');
-  if(d.expectedEnd!=null&&sl[5]!=null&&d.expectedEnd-sl[5]>TR_RULES.earlyGrace&&(d.vs==null||d.vs<-TR_RULES.earlyGrace)) iss.push('Left '+Math.round(d.expectedEnd-sl[5])+' min before a full day was worked (expected '+trFmtClock(d.expectedEnd)+', based on the '+trFmtClock(sl[0])+' start)');
+  // Straightforward policy: a day is only flagged for being short of 8
+  // hours or missing a start/lunch/end punch — how it got short (long
+  // lunch, left early) doesn't need its own separate call-out, and
+  // running over 8 hours is never flagged.
+  const short = d.vs!=null && d.vs<-TR_RULES.standTol;
+  if(short) iss.push('Worked '+trHm(d.netMin)+', '+trHm(-d.vs)+' under the '+trHm(d.target)+' target');
   d.issues=iss;
-  d.base = missing.length ? 'Incomplete' : (iss.length ? 'Review' : 'OK');
-  d.needV = slots.some((v,i)=>v==null&&i!==1&&i!==2) || (issuesIn||[]).some(x=>/punched as|Shift punches|punches \(expected|no matching/.test(x));
+  d.base = missing.length ? 'Incomplete' : (short ? 'Review' : 'OK');
+  d.needV = slots.some((v,i)=>v==null&&i!==1&&i!==2) || (issuesIn||[]).some(x=>/punched as|Shift punches|no matching/.test(x));
   // A still-pending late-start approval is its own open item even on a day
   // with no other issues — an otherwise-clean "OK" shouldn't bury it.
   const lateStillOpen = d.late>0 && dec.late!=='Yes' && dec.late!=='No';
@@ -9418,7 +9415,6 @@ function trDeriveDay(sched, slots, issuesIn, decision, extraMin){
     else if(d.cut>=d.late) d.lateRes = dec.late==='Yes' ? 'Made up via lunch - approved' : 'Made up via lunch - NEEDS APPROVAL';
     else d.lateRes = dec.late==='Yes' ? 'Late - approved, lunch not shortened enough' : 'LATE - not made up';
   }
-  d.earlyMin = (d.endVar!=null&&-d.endVar>TR_RULES.earlyGrace&&(d.vs==null||d.vs<-TR_RULES.earlyGrace)) ? -d.endVar : 0;
   const ver = dec.ver==='Yes';
   d.flagged = d.base!=='OK' || d.late>0;
   d.issueOpen = d.base!=='OK' && !ver;
@@ -9451,7 +9447,7 @@ function trExcusedDay(excused){
     startVar:null, endVar:null, expectedEnd:null, brk:null, lun:null, late:0, cut:null, spanMin:null,
     est:false, netMin:null, target:0, vs:null,
     issues:[excused.label+(excused.note?' — '+excused.note:'')],
-    base:'Excused', needV:false, final:excused.label, lateRes:'', earlyMin:0,
+    base:'Excused', needV:false, final:excused.label, lateRes:'',
     flagged:false, issueOpen:false, lateOpen:false, lateNo:false, open:false,
     excused:excused.kind,
   };
@@ -9502,11 +9498,10 @@ function trSummaryByStaff(rows){
   const m=new Map();
   rows.forEach(r=>{
     const k=r.staff.id;
-    if(!m.has(k)) m.set(k, {staff:r.staff, days:0, worked:0, sched:0, est:0, lateDays:0, lateMin:0, earlyMin:0});
+    if(!m.has(k)) m.set(k, {staff:r.staff, days:0, worked:0, sched:0, est:0, lateDays:0, lateMin:0});
     const s=m.get(k); s.days++;
     if(r.d.netMin!=null){ s.worked+=r.d.netMin; s.sched+=r.d.target; if(r.d.est) s.est+=r.d.netMin; }
     if(r.d.late>0){ s.lateDays++; s.lateMin+=r.d.late; }
-    s.earlyMin += r.d.earlyMin;
   });
   return [...m.values()].sort((a,b)=>a.staff.name.localeCompare(b.staff.name));
 }
@@ -9520,9 +9515,7 @@ function trStanding(summary, rows, patternNote){
     if(lateOpen) R.push(lateOpen+' late start'+(lateOpen===1?'':'s')+' to decide'); }
   const W=[]; const lateNo = rows.filter(r=>r.d.lateNo).length, diff = summary.worked-summary.sched;
   if(lateNo) W.push(lateNo+' late start'+(lateNo===1?'':'s')+' not approved');
-  if(summary.earlyMin) W.push('Left early, '+trHm(summary.earlyMin)+' total');
   if(diff<-TR_RULES.standTol) W.push(trHm(-diff)+' under schedule');
-  if(diff>TR_RULES.overTol) W.push(trHm(diff)+' over schedule (check overtime approval)');
   if(patternNote) W.push(patternNote);
   if(W.length){ if(level==='good') level='watch'; R.push(...W); }
   if(!R.length) R.push('Every day is clean');
@@ -16296,7 +16289,7 @@ function renderWeeklyTimeReviewModal(m){
               <button class="wtr-kpi bad wtr-kpi-click${m.standingFilter==='action'?' active':''}" data-wtr-filter="action"><b>${actionN}</b>need${actionN===1?'s':''} action</button>
               <button class="wtr-kpi warn wtr-kpi-click${m.standingFilter==='watch'?' active':''}" data-wtr-filter="watch"><b>${watchN}</b>to keep an eye on</button>
               ${openRows.length?`<span class="wtr-kpi bad"><b>${openRows.length}</b>item${openRows.length===1?'':'s'} to check</span>`:`<span class="wtr-kpi ok"><b>0</b>items open</span>`}
-              <span class="wtr-kpi ${(totWorked-totSched)<-TR_RULES.standTol||(totWorked-totSched)>TR_RULES.overTol?'warn':'ok'}"><b>${trHm(totWorked)}</b>worked of ${trHm(totSched)} scheduled</span>
+              <span class="wtr-kpi ${(totWorked-totSched)<-TR_RULES.standTol?'warn':'ok'}"><b>${trHm(totWorked)}</b>worked of ${trHm(totSched)} scheduled</span>
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0;">
               <button class="btn btn-light btn-sm" id="wtr-upload-another">⬆ Upload a different week</button>
