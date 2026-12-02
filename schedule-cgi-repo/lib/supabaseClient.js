@@ -1068,10 +1068,10 @@ export async function fetchTimeReviewSettings() {
   return data;
 }
 
-export async function saveTimeReviewSettings({ lateGrace, earlyGrace, lunchMin, lunchPaid, breakMin, standTol, overTol, fallbackTargetMin, tol, flexStart, flexEnd, actingAccountId }) {
+export async function saveTimeReviewSettings({ lateGrace, lunchMin, lunchPaid, breakMin, standTol, fallbackTargetMin, flexStart, flexEnd, actingAccountId }) {
   const { error } = await supabase.from('time_review_settings').update({
-    late_grace: lateGrace, early_grace: earlyGrace, lunch_min: lunchMin, lunch_paid: lunchPaid,
-    break_min: breakMin, stand_tol: standTol, over_tol: overTol, fallback_target_min: fallbackTargetMin, tol,
+    late_grace: lateGrace, lunch_min: lunchMin, lunch_paid: lunchPaid,
+    break_min: breakMin, stand_tol: standTol, fallback_target_min: fallbackTargetMin,
     flex_start: flexStart, flex_end: flexEnd,
     updated_by: actingAccountId, updated_at: new Date().toISOString(),
   }).eq('id', true);
