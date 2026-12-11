@@ -6092,6 +6092,12 @@ button{font-family:var(--sans);cursor:pointer;}
     padding:0px 6px;border-radius:99px;margin-left:4px;vertical-align:middle;
     letter-spacing:.02em;
   }
+.flex-badge-sm{
+    display:inline-block;font-size:9.5px;font-weight:700;
+    background:#DBEAFE;color:#1D4ED8;border:1px solid #BFDBFE;
+    padding:0px 6px;border-radius:99px;margin-left:4px;vertical-align:middle;
+    letter-spacing:.02em;
+  }
 .roster-flow-stage{font-size:10px;margin-top:2px;}
 
 /* ---------- smoother modal / tab / search transitions ---------- */
@@ -12027,7 +12033,7 @@ function renderOverviewRow(s, areaId){
   <div class="ov-row ${isOut?'out':''} ${flagged?'flagged':''} ${isSelected?'selected-for-move':''} ${isSwapFirst?'swap-first':''} ${isSwapTarget?'swap-target':''}" draggable="${readOnly?'false':'true'}" data-staff-id="${s.id}">
     ${isSwapTarget?'<div class="ov-swap-target-row">⇄ Tap to swap here</div>':''}
     <div class="ov-row-main">
-      <button class="ov-name" data-show-stats="${s.id}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${s.tdisNumber?` <span class="chip-tdis-tag" title="TDIS Number">${escapeHtml(s.tdisNumber)}</span>`:''}${s.isSubcontractor?' <span class="ags-badge-sm" title="AGS / Sub-contractor">AGS</span>':''}${isOut?' <span class="ov-out-tag">Out</span>':''}${flagged&&!isOut?` <span class="ov-flag-dot" title="${[repeat&&'repeat',conflicts.length&&'blocked'].filter(Boolean).join(', ')}">⚠</span>`:''}</button>
+      <button class="ov-name" data-show-stats="${s.id}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${s.tdisNumber?` <span class="chip-tdis-tag" title="TDIS Number">${escapeHtml(s.tdisNumber)}</span>`:''}${s.isSubcontractor?' <span class="ags-badge-sm" title="AGS / Sub-contractor">AGS</span>':''}${s.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}${isOut?' <span class="ov-out-tag">Out</span>':''}${flagged&&!isOut?` <span class="ov-flag-dot" title="${[repeat&&'repeat',conflicts.length&&'blocked'].filter(Boolean).join(', ')}">⚠</span>`:''}</button>
       ${times?`<span class="ov-times">${escapeHtml(times)}</span>`:''}
     </div>
     ${readOnly ? '' : `
@@ -12343,7 +12349,7 @@ function renderRosterRow(s, i){
     <td>
       <div class="cell-name-block">
         <div class="roster-avatar" style="background:${area?.color||'var(--c-accent)'};">${initials}</div>
-        <span class="roster-name-text" title="${escapeHtml(s.name)}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${isOut?' <span class="chip-out-tag">Out</span>':''}${s.needsAccommodations?' ♿':''}${flagged?' <span title="Missing a shift/break time, or no evaluation this rotation">⚠</span>':''}</span>
+        <span class="roster-name-text" title="${escapeHtml(s.name)}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${isOut?' <span class="chip-out-tag">Out</span>':''}${s.needsAccommodations?' ♿':''}${s.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}${flagged?' <span title="Missing a shift/break time, or no evaluation this rotation">⚠</span>':''}</span>
       </div>
     </td>
     <td class="cell-dim" style="text-align:center;">${s.tdisNumber?`<span class="tdis-badge">${escapeHtml(s.tdisNumber)}</span>`:'<em>—</em>'}</td>
@@ -12849,7 +12855,7 @@ function renderStaffStatsModal(m){
   <div class="modal pm-scope">
     <div class="modal-head">
       <div>
-        <h2>${s.isTeamLead?'★ ':''}${s.needsAccommodations&&!isTeamLeadRole()?'♿ ':''}${escapeHtml(s.name)}</h2>
+        <h2>${s.isTeamLead?'★ ':''}${s.needsAccommodations&&!isTeamLeadRole()?'♿ ':''}${escapeHtml(s.name)}${s.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}</h2>
         <p>${escapeHtml(s.department||'')}${s.tags?' · '+escapeHtml(s.tags):''}${s.needsAccommodations&&!isTeamLeadRole()?' · <b>Needs accommodations</b>':''}</p>
         ${(()=>{
           const certs=[];
@@ -13377,6 +13383,7 @@ function renderStaffManagerModal(m){
       ${pmToggle('sw-team-lead',    m.swTeamLead    !== undefined ? m.swTeamLead    : !!(editing&&editing.isTeamLead),           '⭐', 'accent',  'Team lead',                       'Locked to their area, supervises it')}
       ${pmToggle('sw-accom',        m.swAccom       !== undefined ? m.swAccom       : !!(editing&&editing.needsAccommodations),   '♿', 'accent',  'Needs accommodations',            'Visible to supervisors only')}
       ${pmToggle('sw-counter-cert',m.swCounterCert !== undefined ? m.swCounterCert : !!(editing&&editing.counterCert),           '✅', 'success', 'Counter Acceptance certified',    'Required to work that station')}
+      ${pmToggle('sw-flex',        m.swFlex        !== undefined ? m.swFlex        : !!(editing&&editing.flexTime),             '🕐', 'accent',  'Flex Time',                       'Opted into the Flex Time schedule instead of a fixed shift')}
       <div class="pm-toggle-row" style="cursor:pointer;" id="sw-lang-row">
         <div class="pm-icon-badge accent">🌐</div>
         <div class="pm-toggle-text"><p class="pm-toggle-title">Language certifications</p><p class="pm-toggle-sub">Tap to pick languages</p></div>
@@ -13861,7 +13868,7 @@ function renderStaffManagerModal(m){
     <div class="modal-head">
       <div class="pm-header-group">
         <div class="pm-avatar">${editing?escapeHtml(initialsOf(editing.name)):'+'}</div>
-        <div><h2>${editing?escapeHtml(editing.name):'Add staff'}</h2>
+        <div><h2>${editing?escapeHtml(editing.name):'Add staff'}${editing&&editing.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}</h2>
         <p>${editing?escapeHtml([state.positions.find(p=>p.id===editing.positionId)?.name, editing.tdisNumber].filter(Boolean).join(' · ')||editing.department||''):'Fill in the details, then save.'}</p></div>
       </div>
       <button class="modal-close" id="modal-close-x">✕</button>
@@ -21672,7 +21679,7 @@ function attachHandlers(){
 
     // ── switches: ALL switches persist into activeModal so state survives tab changes ──
     // switches with no dependent UI below them — toggle instantly & smoothly, no re-render needed at all
-    ['sw-team-lead','sw-accom','sw-counter-cert','sw-subcontractor'].forEach(id=>{
+    ['sw-team-lead','sw-accom','sw-counter-cert','sw-subcontractor','sw-flex'].forEach(id=>{
       const btn = document.getElementById(id);
       if(!btn) return;
       btn.addEventListener('click',()=>{
@@ -21684,6 +21691,7 @@ function attachHandlers(){
           'sw-accom':       'swAccom',
           'sw-counter-cert':'swCounterCert',
           'sw-subcontractor':'swSubcontractor',
+          'sw-flex':        'swFlex',
         }[id];
         // snapshot other live-typed fields so they aren't lost, but mutate activeModal
         // in place (no render call) so the toggle's own CSS transition gets to play out
@@ -21831,6 +21839,7 @@ function attachHandlers(){
       const needsAccommodations = activeModal.swAccom       ?? snap.swAccom       ?? !!(editing?.needsAccommodations);
       const counterCert        = activeModal.swCounterCert ?? snap.swCounterCert ?? !!(editing?.counterCert);
       const isSubcontractor     = activeModal.swSubcontractor ?? snap.swSubcontractor ?? !!(editing?.isSubcontractor);
+      const flexTime            = activeModal.swFlex ?? snap.swFlex ?? !!(editing?.flexTime);
       const languageCerts = Array.from(document.querySelectorAll('.staff-lang-cert:checked')).map(el=>el.dataset.langId);
       // if no lang chips in DOM, use what was last saved (because we're on a different tab)
       const finalLangCerts = languageCerts.length > 0 ? languageCerts :
@@ -21871,7 +21880,7 @@ function attachHandlers(){
           const departmentId = dept ? await window.RC.ensureDepartment(dept) : null;
           const result = await window.RC.updateStaff({
             staffId:s.id, name, tdisNumber:tdisNumberRaw, departmentId, homeAreaId,
-            isTeamLead, isSubcontractor, needsAccommodations, tags, counterCert, hireDate,
+            isTeamLead, isSubcontractor, needsAccommodations, tags, counterCert, hireDate, flexTime,
             supervisorId, positionId, flowId, flowEnrolled: !!flowId,
             shiftHoursLabel:shiftHours, breakTimesLabel:breakTimes, actingAccountId:authState.account.id,
           });
@@ -21879,7 +21888,7 @@ function attachHandlers(){
           return result;
         });
         Object.assign(s,{name,tdisNumber:tdisNumberRaw,tags,department:dept,shiftHours,breakTimes,isTeamLead,supervisorId,positionId,
-          needsAccommodations,counterCert,hireDate,isSubcontractor,languageCerts:finalLangCerts,flowId,flowEnrolled:!!flowId,lateStart,homeAreaId});
+          needsAccommodations,counterCert,hireDate,isSubcontractor,flexTime,languageCerts:finalLangCerts,flowId,flowEnrolled:!!flowId,lateStart,homeAreaId});
         if(flowId&&flowId!==prevFlow) showToast(`${s.name} enrolled in ${getFlowById(flowId)?.name||'flow'}`,'teal');
         saveState();
         showToast(sync.ok ? 'Saved to database ✓' : `Saved here, but not to the database — ${sync.error?.message||'try again'}`, sync.ok?'teal':'rust');
@@ -21892,7 +21901,7 @@ function attachHandlers(){
           departmentIdUsed = departmentId;
           const row = await window.RC.createStaff({
             name, tdisNumber:tdisNumberRaw, departmentId, homeAreaId:null,
-            isTeamLead, isSubcontractor, needsAccommodations, tags, counterCert, hireDate,
+            isTeamLead, isSubcontractor, needsAccommodations, tags, counterCert, hireDate, flexTime,
             supervisorId, positionId, flowId, flowEnrolled: !!flowId,
             shiftHoursLabel:shiftHours, breakTimesLabel:breakTimes, actingAccountId:authState.account.id,
           });
@@ -21924,7 +21933,7 @@ function attachHandlers(){
                 openModal({type:'confirm-reactivate-staff', archivedId:archived.id, archivedName:archived.name,
                   newName:name, tdisNumber:tdisNumberRaw,
                   fields:{name, tdisNumber:tdisNumberRaw, departmentId:departmentIdUsed, homeAreaId:null,
-                    isTeamLead, isSubcontractor, needsAccommodations, tags, counterCert, hireDate,
+                    isTeamLead, isSubcontractor, needsAccommodations, tags, counterCert, hireDate, flexTime,
                     supervisorId, positionId, flowId, flowEnrolled: !!flowId,
                     shiftHoursLabel:shiftHours, breakTimesLabel:breakTimes, department:dept},
                   finalLangCerts});
@@ -21939,7 +21948,7 @@ function attachHandlers(){
         }
         const newStaff={id: createdId, name,tdisNumber:tdisNumberRaw,tags,department:dept,active:true,shiftHours,breakTimes,
           isTeamLead,homeAreaId:null,supervisorId,positionId,flowId,flowEnrolled:!!flowId,
-          needsAccommodations,counterCert,hireDate,isSubcontractor,languageCerts:finalLangCerts,lateStart};
+          needsAccommodations,counterCert,hireDate,isSubcontractor,flexTime,languageCerts:finalLangCerts,lateStart};
         state.staff.push(newStaff); state.assignments[newStaff.id]=null;
         saveState();
         showToast(`${name} added — saved to database ✓`,'teal');
@@ -21994,7 +22003,7 @@ function attachHandlers(){
         isTeamLead:fields.isTeamLead, homeAreaId:null, supervisorId:fields.supervisorId, positionId:fields.positionId,
         flowId:fields.flowId, flowEnrolled:fields.flowEnrolled, needsAccommodations:fields.needsAccommodations,
         counterCert:fields.counterCert, hireDate:fields.hireDate, isSubcontractor:fields.isSubcontractor,
-        languageCerts:finalLangCerts||[]};
+        flexTime:fields.flexTime, languageCerts:finalLangCerts||[]};
       state.staff.push(reactivated); state.assignments[archivedId]=null;
       saveState();
       showToast(`${archivedName} reactivated — saved to database ✓`,'teal');
@@ -24952,6 +24961,7 @@ function snapshotStaffForm(){
     swAccom:       sw('sw-accom'),
     swCounterCert: sw('sw-counter-cert'),
     swSubcontractor: sw('sw-subcontractor'),
+    swFlex: sw('sw-flex'),
     swLateStart: sw('sw-late-start'),
     // undefined when the checkboxes aren't in the current tab's DOM at all
     // (so it doesn't clobber a value captured from a previous tab visit);
@@ -25610,6 +25620,7 @@ function mapSupabaseBoard(board){
     flowId: s.flow_id || null,
     flowEnrolled: !!s.flow_enrolled,
     needsAccommodations: !!s.needs_accommodations,
+    flexTime: !!s.flex_time,
     isSubcontractor: !!s.is_subcontractor,
     tdisNumber: s.tdis_number || '',
     counterCert: !!s.counter_cert,

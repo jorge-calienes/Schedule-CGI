@@ -484,7 +484,7 @@ export async function updateAssignmentOrder({ order }) {
   }
 }
 
-function staffRow({ name, tdisNumber, departmentId, homeAreaId, isTeamLead, isSubcontractor, needsAccommodations, tags, shiftHoursLabel, breakTimesLabel, counterCert, hireDate, supervisorId, positionId, flowId, flowEnrolled }) {
+function staffRow({ name, tdisNumber, departmentId, homeAreaId, isTeamLead, isSubcontractor, needsAccommodations, tags, shiftHoursLabel, breakTimesLabel, counterCert, hireDate, supervisorId, positionId, flowId, flowEnrolled, flexTime }) {
   return {
     name,
     tdis_number: tdisNumber || null,
@@ -502,6 +502,7 @@ function staffRow({ name, tdisNumber, departmentId, homeAreaId, isTeamLead, isSu
     position_id: positionId || null,
     flow_id: flowId || null,
     flow_enrolled: !!flowEnrolled,
+    flex_time: !!flexTime,
   };
 }
 
