@@ -5362,13 +5362,7 @@ button{font-family:var(--sans);cursor:pointer;}
 .wtr-rule-help{font-size:11px;line-height:1.35;color:var(--md-sys-color-on-surface-variant);}
 .wtr-confirmed{font-size:11px;color:var(--md-sys-color-on-surface-variant);font-style:italic;}
 .wtr-confirm-block{display:flex;flex-direction:column;gap:10px;}
-.wtr-confirm-label{font-size:12.5px;}
 .wtr-note-input{font:inherit;font-size:12.5px;color:var(--md-sys-color-on-surface);border:1px solid var(--md-sys-color-outline-variant);border-radius:6px;padding:6px 9px;background:var(--md-sys-color-surface-container-lowest);width:100%;}
-.wtr-confirm-step{display:flex;gap:8px;align-items:flex-start;}
-.wtr-step-badge{flex:none;width:18px;height:18px;border-radius:50%;background:var(--md-sys-color-primary-container);color:var(--md-sys-color-primary);font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px;}
-.wtr-confirm-step-body{flex:1;}
-.wtr-how-btn.sel{background:var(--md-sys-color-primary);color:#fff;border-color:var(--md-sys-color-primary);}
-[data-wtr-accept][disabled]{opacity:.45;cursor:not-allowed;}
 .wtr-late-btn.sel{box-shadow:inset 0 0 0 1.5px currentColor;font-weight:700;}
 
 /* Hero health bar + clickable KPI filters — turns the dashboard from a
@@ -8263,6 +8257,15 @@ function escapeHtml(s){
 
 // ============ DERIVED HELPERS ============
 
+// Shown next to a staff member's name wherever it appears (the live board,
+// the roster, their stats view) — one place so adding a future per-staff
+// badge like this one doesn't mean hand-editing several near-identical
+// ternaries and risking missing one, which is exactly what happened the
+// first time this badge shipped.
+function staffFlexBadge(s){
+  return s && s.flexTime ? ' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>' : '';
+}
+
 function getStaffById(id){ return state.staff.find(s=>s.id===id); }
 function getAreaById(id){ return state.areas.find(a=>a.id===id); }
 
@@ -9685,6 +9688,37 @@ function getStaffFlowProgress(staffId){
     nextStage: completed ? null : (currentStageIdx+1 < flow.stages.length ? flow.stages[currentStageIdx+1] : null),
     completed,
   };
+}
+
+// Rotate Now snapshots whatever state.assignments holds right now as "what
+// everyone worked during the period that just ended" — correct only if the
+// board still reflects that period. If a supervisor has already manually
+// reassigned a big chunk of the roster to their NEXT areas before clicking
+// Rotate Now, this silently records the wrong thing (the incident this
+// guard exists for: the board looked post-rotate already, so the closing
+// snapshot recorded next-period placements as if they'd been worked all
+// period). Compare live assignments against the board as it stood right
+// when the CURRENT period started (the last closed period's own snapshot)
+// — a handful of individual corrections during a normal period is expected
+// and not flagged; a wholesale reassignment is. Shared by the Rotation
+// preview's warning banner and the confirm handler's own guard, so the two
+// can never drift out of sync with each other.
+function computeRotateBoardDrift(){
+  const lastClosing = state.history.length ? state.history[state.history.length-1].assignments : null;
+  let driftCount = 0, driftTotal = 0; const driftNames = [];
+  if(lastClosing){
+    state.staff.forEach(s=>{
+      if(s.active===false) return;
+      const prevAreaId = lastClosing[s.id], curAreaId = state.assignments[s.id];
+      if(!prevAreaId || !curAreaId) return; // new hire or unplaced — nothing to compare
+      const curArea = getAreaById(curAreaId);
+      if(curArea && curArea.fixed) return; // fixed-area staff don't rotate; moving them is ordinary management
+      driftTotal++;
+      if(prevAreaId !== curAreaId){ driftCount++; driftNames.push(s.name); }
+    });
+  }
+  const warning = !!lastClosing && driftTotal>0 && driftCount>=8 && (driftCount/driftTotal)>=0.25;
+  return { driftCount, driftTotal, driftNames, warning };
 }
 
 // computes what the rotation should suggest for every enrolled staff member.
@@ -12033,7 +12067,7 @@ function renderOverviewRow(s, areaId){
   <div class="ov-row ${isOut?'out':''} ${flagged?'flagged':''} ${isSelected?'selected-for-move':''} ${isSwapFirst?'swap-first':''} ${isSwapTarget?'swap-target':''}" draggable="${readOnly?'false':'true'}" data-staff-id="${s.id}">
     ${isSwapTarget?'<div class="ov-swap-target-row">⇄ Tap to swap here</div>':''}
     <div class="ov-row-main">
-      <button class="ov-name" data-show-stats="${s.id}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${s.tdisNumber?` <span class="chip-tdis-tag" title="TDIS Number">${escapeHtml(s.tdisNumber)}</span>`:''}${s.isSubcontractor?' <span class="ags-badge-sm" title="AGS / Sub-contractor">AGS</span>':''}${s.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}${isOut?' <span class="ov-out-tag">Out</span>':''}${flagged&&!isOut?` <span class="ov-flag-dot" title="${[repeat&&'repeat',conflicts.length&&'blocked'].filter(Boolean).join(', ')}">⚠</span>`:''}</button>
+      <button class="ov-name" data-show-stats="${s.id}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${s.tdisNumber?` <span class="chip-tdis-tag" title="TDIS Number">${escapeHtml(s.tdisNumber)}</span>`:''}${s.isSubcontractor?' <span class="ags-badge-sm" title="AGS / Sub-contractor">AGS</span>':''}${staffFlexBadge(s)}${isOut?' <span class="ov-out-tag">Out</span>':''}${flagged&&!isOut?` <span class="ov-flag-dot" title="${[repeat&&'repeat',conflicts.length&&'blocked'].filter(Boolean).join(', ')}">⚠</span>`:''}</button>
       ${times?`<span class="ov-times">${escapeHtml(times)}</span>`:''}
     </div>
     ${readOnly ? '' : `
@@ -12349,7 +12383,7 @@ function renderRosterRow(s, i){
     <td>
       <div class="cell-name-block">
         <div class="roster-avatar" style="background:${area?.color||'var(--c-accent)'};">${initials}</div>
-        <span class="roster-name-text" title="${escapeHtml(s.name)}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${isOut?' <span class="chip-out-tag">Out</span>':''}${s.needsAccommodations?' ♿':''}${s.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}${flagged?' <span title="Missing a shift/break time, or no evaluation this rotation">⚠</span>':''}</span>
+        <span class="roster-name-text" title="${escapeHtml(s.name)}">${s.isTeamLead?'★ ':''}${escapeHtml(s.name)}${isOut?' <span class="chip-out-tag">Out</span>':''}${s.needsAccommodations?' ♿':''}${staffFlexBadge(s)}${flagged?' <span title="Missing a shift/break time, or no evaluation this rotation">⚠</span>':''}</span>
       </div>
     </td>
     <td class="cell-dim" style="text-align:center;">${s.tdisNumber?`<span class="tdis-badge">${escapeHtml(s.tdisNumber)}</span>`:'<em>—</em>'}</td>
@@ -12855,7 +12889,7 @@ function renderStaffStatsModal(m){
   <div class="modal pm-scope">
     <div class="modal-head">
       <div>
-        <h2>${s.isTeamLead?'★ ':''}${s.needsAccommodations&&!isTeamLeadRole()?'♿ ':''}${escapeHtml(s.name)}${s.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}</h2>
+        <h2>${s.isTeamLead?'★ ':''}${s.needsAccommodations&&!isTeamLeadRole()?'♿ ':''}${escapeHtml(s.name)}${staffFlexBadge(s)}</h2>
         <p>${escapeHtml(s.department||'')}${s.tags?' · '+escapeHtml(s.tags):''}${s.needsAccommodations&&!isTeamLeadRole()?' · <b>Needs accommodations</b>':''}</p>
         ${(()=>{
           const certs=[];
@@ -13868,7 +13902,7 @@ function renderStaffManagerModal(m){
     <div class="modal-head">
       <div class="pm-header-group">
         <div class="pm-avatar">${editing?escapeHtml(initialsOf(editing.name)):'+'}</div>
-        <div><h2>${editing?escapeHtml(editing.name):'Add staff'}${editing&&editing.flexTime?' <span class="flex-badge-sm" title="Flex Time schedule">FLEX</span>':''}</h2>
+        <div><h2>${editing?escapeHtml(editing.name):'Add staff'}${staffFlexBadge(editing)}</h2>
         <p>${editing?escapeHtml([state.positions.find(p=>p.id===editing.positionId)?.name, editing.tdisNumber].filter(Boolean).join(' · ')||editing.department||''):'Fill in the details, then save.'}</p></div>
       </div>
       <button class="modal-close" id="modal-close-x">✕</button>
@@ -18239,6 +18273,8 @@ function renderRotatePreviewModal(m){
   const stays    = suggestions.filter(s=>s.type==='stay');
   const completes= suggestions.filter(s=>s.type==='complete');
   const capacityBlocked = advances.filter(s=>s.willApply===false);
+  const { driftCount, driftTotal, driftNames, warning: preReassignWarning } = computeRotateBoardDrift();
+  const preReassignAck = preReassignWarning && !!m.preReassignAck;
   // Optional "try a new area" alternatives — never applied automatically,
   // only when a supervisor explicitly picks one via gapPicks (staffId ->
   // areaId), applied alongside the flow suggestions on confirm.
@@ -18367,12 +18403,20 @@ function renderRotatePreviewModal(m){
       </div>` : ''}
 
       ${suggestions.length===0 && gapCandidates.length===0?`<div class="small-muted" style="margin-bottom:12px;">No staff enrolled in a flow yet. Use their Edit panel to assign a rotation flow.</div>`:''}
+      ${preReassignWarning?`<div class="alert-box rust" style="margin-top:12px;">
+        <b>⚠ ${driftCount} of ${driftTotal} people are already somewhere different than where this period started.</b>
+        If you've already moved people to their next rotation on the board before clicking Rotate Now, undo that first — otherwise this will record their CURRENT area as what they worked the period that's ending, not what they actually did. Changed: ${driftNames.slice(0,8).map(escapeHtml).join(', ')}${driftNames.length>8?` +${driftNames.length-8} more`:''}.
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-weight:400;">
+          <input type="checkbox" id="rotate-drift-ack" ${preReassignAck?'checked':''}/>
+          <span>I checked — this reflects what people actually worked this period, not a next-rotation placement.</span>
+        </label>
+      </div>`:''}
       ${capacityBlocked.length>0?`<div class="alert-box rust" style="margin-top:12px;"><b>⚠ ${capacityBlocked.length} advance${capacityBlocked.length>1?'s':''} can't happen this period</b> — target area at capacity: ${capacityBlocked.map(s=>escapeHtml(s.staff.name)+' → '+escapeHtml(s.toArea?.name||'?')).join(', ')}. They'll stay put; re-run Rotate Now once there's room, or move someone else out first.</div>`:''}
       ${repeatFlags.length>0?`<div class="alert-box" style="margin-top:12px;"><b>${repeatFlags.length} repeat placement${repeatFlags.length>1?'s':''}</b> carrying forward: ${repeatFlags.map(s=>escapeHtml(s.name)).join(', ')}.</div>`:''}
     </div>
     <div class="modal-foot">
       <button class="btn btn-light" id="modal-cancel">Cancel</button>
-      <button class="btn btn-primary" id="confirm-rotate-preview-btn">Apply &amp; start new period</button>
+      <button class="btn btn-primary" id="confirm-rotate-preview-btn" ${preReassignWarning && !preReassignAck?'disabled':''}>Apply &amp; start new period</button>
     </div>
   </div>`;
 }
@@ -23371,6 +23415,14 @@ function attachHandlers(){
       openModal({...activeModal, gapPicks});
     }));
 
+    // Pre-reassigned-board warning (see its computation above) — the
+    // supervisor explicitly acknowledges the board really does reflect the
+    // closing period before the Apply button unlocks.
+    const driftAckEl = document.getElementById('rotate-drift-ack');
+    if(driftAckEl) driftAckEl.addEventListener('change', ()=>{
+      openModal({...activeModal, preReassignAck: driftAckEl.checked});
+    });
+
     // live-update the schedule preview (computed end date) as weeks/start-date change
     const periodInputEl = document.getElementById('new-period-input');
     const weeksInputEl  = document.getElementById('rotation-weeks-input');
@@ -23386,6 +23438,9 @@ function attachHandlers(){
     });
 
     on('confirm-rotate-preview-btn', async ()=>{
+      // Markup already disables this button until acknowledged — don't trust that alone.
+      const drift = computeRotateBoardDrift();
+      if(drift.warning && !activeModal.preReassignAck){ showToast('Check the board-drift warning above before applying','rust'); return; }
       const startDate = document.getElementById('new-period-input').value.trim() || nextPeriodLabel();
       const weeks = Number(document.getElementById('rotation-weeks-input')?.value) || (Number(state.rotationWeeks)||2);
       const newLabel = startDate;
@@ -23989,18 +24044,18 @@ function attachHandlers(){
         state.rotationWeeks = m.snapshot.weeks;
         saveState();
         const restoredFromDescription = m.anchorEntry ? `right before "${m.anchorEntry.description||m.anchorEntry.action}" (${m.anchorEntry.created_at?new Date(m.anchorEntry.created_at).toLocaleString():''})` : undefined;
-        // Restoring to right before a rotate_period action means undoing that
-        // rotation specifically — its rotation_periods row has to go too, or
-        // it keeps being read back as real rotation history (see
-        // restoreBoardState()'s comment on deletePeriodId).
-        const deletePeriodId = m.anchorEntry?.action==='rotate_period' ? m.anchorEntry?.metadata?.periodId : undefined;
+        // Every Rotate Now at or after this moment is being undone, not just
+        // one tied directly to this entry — restoreBoardState() finds and
+        // removes all of their rotation_periods rows itself from the audit
+        // log, so a restore past several rotations doesn't leave any of
+        // them as orphaned "phantom" history (see its own comment).
         const sync = await syncCrudWrite(()=>window.RC.restoreBoardState({
           changedStaff: changedStaff.map(c=>({staffId:c.staffId, areaId:c.areaId})),
           periodLabel: m.snapshot.periodLabel, startDate: m.snapshot.startDate, weeks: m.snapshot.weeks,
-          restoredFromDescription, deletePeriodId,
+          restoredFromDescription, beforeTimestamp: m.anchorEntry?.created_at,
           actingAccountId: authState.account.id,
         }));
-        if(sync.ok && deletePeriodId){
+        if(sync.ok){
           try{ if(typeof window.RC.fetchRotationHistory==='function') state.history = await window.RC.fetchRotationHistory(); }catch(e){}
         }
         closeModal();
