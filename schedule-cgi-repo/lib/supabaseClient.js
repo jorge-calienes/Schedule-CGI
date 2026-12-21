@@ -1250,17 +1250,15 @@ export async function deleteRotationPeriod({ periodId, actingAccountId }) {
 // state.history already uses locally: [{period, assignments, startDate,
 // endDate, weeks}], oldest..newest.
 //
-// A "Restore to here" that rolls the active period back past a rotate it
-// didn't itself delete (restoreBoardState only deletes the ONE period tied
-// to the chosen anchor) leaves that rotate's rotation_periods row orphaned —
-// re-running Rotate Now from the restored point then snapshots the SAME
-// start_date again under a new row. Ordering by created_at and returning
-// every row, as this used to, surfaces both: the same period twice (or
-// more) in a staff's Rotation history timeline with possibly different
-// assignments, and — since the orphan can land after the real last period
-// in created_at order — a wrong "most recent rotation" for the repeat-streak
-// badge. Grouping by start_date and keeping only the latest-created row per
-// date fixes both without touching the stray rows already in the database.
+// restoreBoardState() now removes every rotation_periods row it's undoing
+// at restore time, so a fresh "Restore to here" shouldn't orphan one
+// anymore. This grouping is kept as a backstop anyway — for any stray row
+// already in the database from before that fix, and because a dedup here
+// is cheap insurance against the same "same start_date twice, possibly
+// with different assignments" symptom however it might recur. Grouping by
+// start_date and keeping only the latest-created row per date fixes both
+// surfacing the same period twice in a staff's Rotation history timeline
+// and a wrong "most recent rotation" for the repeat-streak badge.
 export async function fetchRotationHistory({ limit = 24 } = {}) {
   const { data: periods, error: periodsErr } = await supabase
     .from('rotation_periods')
@@ -1371,19 +1369,22 @@ export async function fetchBoardStateAt({ beforeTimestamp }) {
 // as they are. Also rolls the active rotation window back to what was in
 // effect at that point, per the same reasoning.
 //
-// `deletePeriodId` is passed only when the entry being restored to is the
-// rotate_period action itself (its audit row carries the new period's id
-// in metadata.periodId) — the caller is undoing a specific mistaken Rotate
-// Now, same as the fresh-session "Undo" banner's deleteRotationPeriod().
-// Without this, the mistaken rotation_periods snapshot stays behind even
-// after assignments/active_rotation are put back: isRepeatArea() and
-// every other reader of rotation history (best-fit ranking, the Rotation
-// History screen) would keep comparing against it as if it really
-// happened — and since it snapshots the *pre*-rotate assignments (see
-// createRotationPeriod's caller), those snapshot values now equal the
-// just-restored live ones, so it reads as "repeat" for literally everyone
-// rather than just quietly being ignored.
-export async function restoreBoardState({ changedStaff, periodLabel, startDate, weeks, restoredFromDescription, deletePeriodId, actingAccountId }) {
+// `beforeTimestamp` (the restored-to anchor entry's own created_at, same
+// value passed to fetchBoardStateAt) drives cleanup of every Rotate Now
+// this restore undoes — not just one. Every rotate_period audit entry at
+// or after that moment (">=": the anchor entry's own rotate_period row
+// counts too, if that's what's being restored to) has its rotation_periods
+// snapshot removed, the same as the fresh-session "Undo" banner's
+// deleteRotationPeriod(), generalized to cover restoring past more than
+// one rotation in a single step. Without this, a mistaken rotation_periods
+// snapshot stays behind even after assignments/active_rotation are put
+// back: isRepeatArea() and every other reader of rotation history
+// (best-fit ranking, the Rotation History screen) would keep comparing
+// against it as if it really happened — and since it snapshots the
+// *pre*-rotate assignments (see createRotationPeriod's caller), those
+// snapshot values now equal the just-restored live ones, so it reads as
+// "repeat" for literally everyone rather than just quietly being ignored.
+export async function restoreBoardState({ changedStaff, periodLabel, startDate, weeks, restoredFromDescription, beforeTimestamp, actingAccountId }) {
   for (const { staffId, areaId } of changedStaff || []) {
     const { error } = await supabase
       .from('assignments')
@@ -1401,18 +1402,36 @@ export async function restoreBoardState({ changedStaff, periodLabel, startDate, 
   });
   if (activeErr) throw activeErr;
 
-  if (deletePeriodId) {
-    await supabase.from('rotation_period_assignments').delete().eq('period_id', deletePeriodId);
-    const { error: delErr } = await supabase.from('rotation_periods').delete().eq('id', deletePeriodId);
-    if (delErr) throw delErr;
+  // Every Rotate Now at or after the moment being restored to is being
+  // undone, not just the one directly tied to the anchor entry — restoring
+  // further back than the most recent rotation otherwise leaves the
+  // in-between ones' rotation_periods rows behind with nothing left
+  // pointing at them (see fetchRotationHistory()'s comment on the orphaned
+  // start_date this used to produce). ">=" on purpose: when the anchor
+  // entry IS a rotate_period action, its own audit row's created_at is this
+  // same beforeTimestamp, and its period must go too.
+  let deletedPeriodIds = [];
+  if (beforeTimestamp) {
+    const { data: rotateEntries, error: rotateErr } = await supabase
+      .from('audit_log')
+      .select('metadata')
+      .eq('action', 'rotate_period')
+      .gte('created_at', beforeTimestamp);
+    if (rotateErr) throw rotateErr;
+    deletedPeriodIds = [...new Set((rotateEntries || []).map((e) => e.metadata?.periodId).filter(Boolean))];
+    if (deletedPeriodIds.length) {
+      await supabase.from('rotation_period_assignments').delete().in('period_id', deletedPeriodIds);
+      const { error: delErr } = await supabase.from('rotation_periods').delete().in('id', deletedPeriodIds);
+      if (delErr) throw delErr;
+    }
   }
 
   await supabase.from('audit_log').insert({
     actor_id: actingAccountId,
     action: 'restore_rotation',
     description: `restored the board to ${restoredFromDescription || 'an earlier point'} (${(changedStaff || []).length} staff moved back)`
-      + (deletePeriodId ? ' and removed the rotation record it created' : ''),
-    metadata: { weeks, movedCount: (changedStaff || []).length, deletedPeriodId: deletePeriodId || null },
+      + (deletedPeriodIds.length ? ` and removed ${deletedPeriodIds.length} rotation record${deletedPeriodIds.length===1?'':'s'} it created` : ''),
+    metadata: { weeks, movedCount: (changedStaff || []).length, deletedPeriodIds },
   });
 }
 
